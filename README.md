@@ -1,5 +1,7 @@
 # MGS Peace Walker（Master Collection）繁體中文模組
 
+![封面](cover.jpg)
+
 目前版本：**Beta 0.7**（測試階段，**AI 協助製作**）
 
 > **本繁體中文模組由 AI 製作**：翻譯、程式與文件由 AI（Anthropic 的 Claude）協助製作，並經製作者逐步檢視與修正；仍可能有誤譯、不通順或用詞不一致，歡迎回報。
