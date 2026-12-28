@@ -1,6 +1,6 @@
 # MGS Peace Walker（Master Collection）繁體中文模組
 
-目前版本：**Beta 0.6**（測試階段，**AI 協助製作**）
+目前版本：**Beta 0.7**（測試階段，**AI 協助製作**）
 
 > **本繁體中文模組由 AI 製作**：翻譯、程式與文件由 AI（Anthropic 的 Claude）協助製作，並經製作者逐步檢視與修正；仍可能有誤譯、不通順或用詞不一致，歡迎回報。
 
@@ -29,7 +29,7 @@
 ## 安裝
 Windows：執行安裝程式，依畫面步驟（免責聲明 → 選擇遊戲資料夾 → 日文包 → 影片選項 → 安裝）。
 命令列：`python zhtw_installer.py --cli`（`--auto` 為代勞模式，Linux／SteamOS 預設開啟；可加 `--game` 資料夾、`--jppack` 日文包資料夾、`--ffmpeg` 路徑、`--accept` 表示同意免責聲明；動作為 `install`、`remove`、`remove-all`、`status`）。
-SteamOS（Steam Deck）：請看 [SteamOS教學.md](SteamOS教學.md)（手把手教你進入桌面模式、開終端機、執行 `steamos_install.sh`；安裝程式有「代勞模式」，會自動找遊戲資料夾、日文包與 ffmpeg；**未經實機測試**）。
+SteamOS（Steam Deck）：請看 [SteamOS教學.md](SteamOS教學.md)（手把手教你進入桌面模式、開終端機、執行 `steamos_install.sh`；安裝程式有「代勞模式」，會自動找遊戲資料夾、日文包與 ffmpeg；）。⚠️ 本 SteamOS 版**未經實機驗證**：作者沒有 SteamOS 設備，無法確認檔案是否可用。安裝前請先備份遊戲存檔。遇到問題請回報（附版本號、裝置型號、SteamOS 版本與畫面訊息），作者收到後再修正。
 
 ## 日文版／繁體中文模組切換（Beta 0.3 起）
 想對照日文原文、或暫時回到日文版時，**不需要移除繁體中文模組**：再次執行安裝程式，選「**切換回日文原版**」，繁體中文模組的檔案會留在遊戲資料夾，遊戲立刻變回日文版；想用中文時再選「**切換為繁體中文模組**」，不需要重新安裝、不需要日文包或 ffmpeg，幾秒內完成。
@@ -57,7 +57,7 @@ SteamOS（Steam Deck）：請看 [SteamOS教學.md](SteamOS教學.md)（手把�
 6. 遊戲內容與商標的著作權屬於原權利人。
 7. 請自行確認所在地區的法律是否允許使用。
 8. 目前為測試階段，翻譯可能不完整或有缺字漏字，歡迎回報；收到回報後會修正並釋出新版本。
-9. （SteamOS 版）製作者沒有 SteamOS 設備，SteamOS 版只是順便製作；若發現重大執行瑕疵，將中止 SteamOS 版的更新。
+9. （SteamOS 版）本 SteamOS 版**未經實機驗證**：作者沒有 SteamOS 設備，無法確認檔案是否可用。安裝前請先備份遊戲存檔。遇到問題請回報（附版本號、裝置型號、SteamOS 版本與畫面訊息），作者收到後再修正。
 
 ## 授權與致謝
 檔案格式處理程式碼來自下列 MIT 授權專案，授權全文見 [licenses/](licenses/)：Peace Walker Localization Tool（Little Bit Team）、pwtr。

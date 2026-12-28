@@ -10,7 +10,7 @@ Usage:
 """
 import argparse, hashlib, json, os, re, shutil, sys, time, zlib
 
-VERSION = "Beta 0.6"
+VERSION = "Beta 0.7"
 APP = "MGS Peace Walker 繁體中文模組"
 HERE = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 PAYLOAD = os.path.join(HERE if os.path.isdir(os.path.join(HERE, "payload")) else getattr(sys, "_MEIPASS", HERE), "payload")   # next to the program (exe or script)
@@ -32,8 +32,8 @@ DISCLAIMER = [
     "目前為測試階段，翻譯可能不完整，或有缺字、漏字，歡迎回報；回報請至 GitHub Issues，並附上版本號。"
     "不想繼續使用時，可重新執行本安裝程式選擇「移除繁體中文模組」，會還原原本的檔案。收到回報後會修正並釋出新版本。",
 ]
-DISCLAIMER_STEAMOS = ("製作者沒有 SteamOS 設備，SteamOS 版安裝程式只是順便製作，未經實機測試；"
-                      "若發現重大執行瑕疵，將中止 SteamOS 版安裝程式的更新。回報時請註明設備型號與 SteamOS 版本。")
+DISCLAIMER_STEAMOS = ("本 SteamOS 版未經實機驗證：作者沒有 SteamOS 設備，無法確認檔案是否可用。"
+                      "安裝前請先備份遊戲存檔。遇到問題請回報（附版本號、裝置型號、SteamOS 版本與畫面訊息），作者收到後再修正。")
 FINISH_TEXT = ("安裝完成。\n\n版本：%s\n\n回報問題請至 https://github.com/BarretShellBear/MGS-PW-ZHTW/issues ，並附上版本號（也記錄在遊戲資料夾的 " + VERSION_FILE + "）。\n\n"
                "強烈建議另外安裝 MGSPatriotFix（本程式不內附）：\nhttps://www.nexusmods.com/metalgearsolidpeacewalkermc/mods/1")
 
@@ -208,6 +208,128 @@ def free_space_ok(game, payload, extra=0):
     return free >= need, need, free
 
 
+# ---------------------------------------------------------------- preflight: nothing is written until every required file is there
+GAME_EXE = "METAL GEAR SOLID PEACE WALKER.exe"
+
+
+def payload_problems(movies=False):
+    """Files the installer package itself must contain."""
+    try: payload = load_payload()
+    except (OSError, ValueError): return ["安裝包缺少或損毀：payload/manifest.json（請重新解壓縮安裝包）"]
+    probs = []
+    for f in payload["files"]:
+        if not f["data"]: continue
+        d = os.path.join(PAYLOAD, f["data"]); need = max((b[1] + b[2] for b in f["blocks"]), default=0)
+        if not os.path.isfile(d): probs.append("安裝包缺少檔案：payload/" + f["data"])
+        elif os.path.getsize(d) < need: probs.append("安裝包檔案不完整：payload/" + f["data"])
+    try: jp_list()
+    except (OSError, ValueError): probs.append("安裝包缺少或損毀：payload/jppack_files.json")
+    if movies:
+        if not zhtw_movies: probs.append("安裝包缺少影片模組 zhtw_movies.py")
+        else:
+            try:
+                for m in zhtw_movies.load_movies()["items"]:
+                    if not os.path.isfile(os.path.join(PAYLOAD, "ass", m["stem"] + ".ass")): probs.append("安裝包缺少檔案：payload/ass/" + m["stem"] + ".ass")
+            except (OSError, ValueError): probs.append("安裝包缺少或損毀：payload/movies.json")
+    return probs
+
+
+def _movie_records(game):
+    """Movies this installer has translated (empty list when none)."""
+    p = os.path.join(game, "zhtw_movies_manifest.json")
+    if not os.path.isfile(p): return []
+    with open(p, encoding="utf-8") as fh: return json.load(fh)["files"]
+
+
+def _is_file_with(path, sha, deep):
+    return os.path.isfile(path) and (not deep or not sha or sha256_file(path) == sha)
+
+
+def preflight(game, action, pack=None, movies=False, deep=False):
+    """Return the list of everything that is missing or wrong for `action` (install / to-jp / to-zh / remove / remove-all).
+    deep=False only looks at presence and sizes (cheap, used to enable the buttons); deep=True also verifies SHA-256 and runs right
+    before the first write."""
+    probs = payload_problems(movies) if action == "install" else []
+    if probs: return probs
+    if not game or not os.path.isdir(game): return ["找不到遊戲資料夾（mgspw）"]
+    if not os.path.isfile(os.path.join(game, GAME_EXE)): probs.append("遊戲資料夾缺少 " + GAME_EXE + "（請確認選到 Steam 的 MGS_PW\\mgspw）")
+    path = lambda rel: os.path.join(game, *rel.split("/"))
+    need = lambda p, rel, what: None if os.path.isfile(p) else probs.append("缺少%s：%s" % (what, rel))
+    try:
+        man = read_manifest(game); movs = _movie_records(game)
+        if os.path.isfile(os.path.join(game, MANIFEST_NAME)) and not man: probs.append("安裝紀錄損毀：" + MANIFEST_NAME)
+        jp = bool(man) and man.get("active", "zh") == "jp"
+        if action == "install":
+            old = {f["path"] for f in man["files"]} if man else set()
+            if jp:                                        # update/repair switches back to zh first: check that step too
+                for f in man["files"]:
+                    need(path(f["path"]), f["path"], "檔案"); need(path(f["path"]) + MOD, f["path"] + MOD, "保留的繁體中文模組檔")
+            for f in load_payload()["files"]:
+                p = path(f["path"]); bak = p + BAK
+                if jp and f["path"] in old: src = p
+                else: src = bak if os.path.isfile(bak) else p
+                if not os.path.isfile(src) and pack: src = os.path.join(pack, *f["path"].split("/"))
+                if not os.path.isfile(src): probs.append("缺少原始檔：" + f["path"] + "（遊戲與日文語言包是否完整？）"); continue
+                if not deep: continue
+                if src == bak and os.path.isfile(p) and os.path.getsize(p) == f["new_size"] and sha256_file(p) == f["new_sha256"]: continue
+                if sha256_file(src) != f["old_sha256"]:
+                    probs.append("原始檔與預期不符：" + f["path"] + "（請用 Steam「驗證遊戲檔案完整性」還原）")
+            if not pack:
+                st_, miss = jp_status(game)
+                probs += ["缺少日文語言包檔案：" + m for m in miss]
+            else:
+                for e in jp_list():
+                    if not os.path.isfile(path(e["path"])): need(os.path.join(pack, *e["path"].split("/")), e["path"], "日文包檔案")
+            if movies:
+                for m in zhtw_movies.load_movies()["items"]:
+                    p = path(m["path"]); src = p if jp or not os.path.isfile(p + BAK) else p + BAK
+                    if not os.path.isfile(src) and pack: src = os.path.join(pack, *m["path"].split("/"))
+                    if not os.path.isfile(src): probs.append("缺少影片：" + m["path"])
+                    elif deep and sha256_file(src) != m["old_sha256"]: probs.append("影片與預期不符：" + m["path"])
+            return probs
+        if not man: return probs + ["找不到安裝紀錄：" + MANIFEST_NAME]
+        if action in ("to-jp", "to-zh"):
+            if (action == "to-jp") == jp: return probs
+            ext, what = (BAK, "原檔備份") if action == "to-jp" else (MOD, "保留的繁體中文模組檔")
+            for r in man["files"] + movs:
+                need(path(r["path"]), r["path"], "檔案"); need(path(r["path"]) + ext, r["path"] + ext, what)
+            return probs
+        # remove / remove-all
+        if jp:
+            for r in man["files"] + movs: need(path(r["path"]), r["path"], "原始檔")
+        else:
+            for f in man["files"]:
+                p = path(f["path"])
+                if _is_file_with(p + BAK, f.get("old_sha256"), deep): continue
+                if os.path.isfile(p) and os.path.getsize(p) == f["old_size"] and _is_file_with(p, f.get("old_sha256"), deep): continue
+                probs.append("缺少可用的原檔備份：" + f["path"] + BAK + "（請先用 Steam「驗證遊戲檔案完整性」還原）")
+            if movs:
+                orig = {m["path"]: m["old_sha256"] for m in zhtw_movies.load_movies()["items"]} if zhtw_movies else {}
+                for r in movs:
+                    p = path(r["path"])
+                    if _is_file_with(p + BAK, orig.get(r["path"]), deep): continue
+                    if os.path.isfile(p) and os.path.getsize(p) != r.get("size") and _is_file_with(p, orig.get(r["path"]), deep): continue
+                    probs.append("缺少可用的影片備份：" + r["path"] + BAK)
+        mp = os.path.join(game, JP_MANIFEST)
+        if action == "remove-all" and os.path.isfile(mp):
+            with open(mp, encoding="utf-8") as fh: recs = json.load(fh)["files"]
+            for r in recs:
+                if r["action"] == "replaced": need(path(r["path"]) + JP_BAK, r["path"] + JP_BAK, "日文包原檔備份")
+    except (OSError, ValueError, KeyError) as e:
+        probs.append("檢查檔案時發生錯誤（紀錄檔可能損毀）：%s" % e)
+    return probs
+
+
+def short(probs, n=6):
+    return "\n".join(probs[:n]) + ("\n…另有 %d 項" % (len(probs) - n) if len(probs) > n else "")
+
+
+def guard(game, action, pack=None, movies=False, log=None):
+    if log: log("檢查必需的檔案…")
+    probs = preflight(game, action, pack, movies, deep=True)
+    if probs: raise RuntimeError("必需的檔案不齊全，已停止（沒有改動任何檔案）：\n" + short(probs, 8))
+
+
 # ---------------------------------------------------------------- install / remove
 def build_file(src_path, f, B, dat_path, out_path, progress):
     h = hashlib.sha256(); changed = {b[0]: (b[1], b[2]) for b in f["blocks"]}
@@ -284,11 +406,13 @@ def remove(game, log):
     if not m: raise RuntimeError("找不到安裝紀錄（" + MANIFEST_NAME + "），沒有可移除的繁體中文模組。")
     for f in m["files"]:
         p = os.path.join(game, *f["path"].split("/")); bak = p + BAK
-        if os.path.isfile(bak):
+        if os.path.isfile(bak) and not (f.get("old_sha256") and os.path.isfile(p) and os.path.getsize(p) == f.get("old_size")
+                                        and sha256_file(p) == f["old_sha256"]):
             if os.path.isfile(p): os.remove(p)
             os.replace(bak, p); log("已還原 " + f["path"])
-        else:
-            log("警告：找不到備份，未還原 " + f["path"] + "（可用 Steam「驗證遊戲檔案完整性」還原）")
+        else:                                          # preflight guarantees the file in place is already the original
+            if os.path.isfile(bak): os.remove(bak)
+            log("已是原檔 " + f["path"])
     for n in (MANIFEST_NAME, VERSION_FILE):
         q = os.path.join(game, n)
         if os.path.isfile(q): os.remove(q)
@@ -432,7 +556,9 @@ def find_ffmpeg_auto():
 
 # ---------------------------------------------------------------- command line
 def cli(args):
-    payload = load_payload()
+    pp = payload_problems()
+    if pp and args.action not in ("remove", "remove-all", "switch-jp", "switch-zh", "status"): print(short(pp, 20)); return 1
+    payload = load_payload() if not pp else None
     def log(s): print(s, flush=True)
     last = [-1]
     def progress(v):
@@ -459,10 +585,10 @@ def cli(args):
         if not act: return 0
     if act == "status": print("狀態：", st, read_manifest(game) and read_manifest(game)["version"] or ""); return 0
     try:
-        if act == "switch-jp": switch_mode(game, "jp", log)
-        elif act == "switch-zh": switch_mode(game, "zh", log)
-        elif act == "remove": remove(game, log)
-        elif act == "remove-all": remove(game, log); remove_jppack(game, log)
+        if act == "switch-jp": guard(game, "to-jp", log=log); switch_mode(game, "jp", log)
+        elif act == "switch-zh": guard(game, "to-zh", log=log); switch_mode(game, "zh", log)
+        elif act == "remove": guard(game, "remove", log=log); remove(game, log)
+        elif act == "remove-all": guard(game, "remove-all", log=log); remove(game, log); remove_jppack(game, log)
         else:
             jst, jmiss = jp_status(game); src = None
             if jst == "missing":
@@ -477,12 +603,15 @@ def cli(args):
             if probs: print("\n".join(probs)); return 1
             ok, need, free = free_space_ok(game, payload, extra=(sum(e["size"] for e in jp_list()) if src else 0))
             if not ok: print("磁碟空間不足：需要約 %d MB，可用 %d MB。" % (need >> 20, free >> 20)); return 1
-            if src: install_jppack(game, src, log, progress); print()
-            install(game, payload, log, progress); print()
             if args.auto and not args.ffmpeg:
                 ff = find_ffmpeg_auto()
                 if ff and not args.accept and input("找到 ffmpeg。要同時中文化 5 支文字卡影片嗎？（約需數分鐘）輸入 y 表示要，其餘跳過：").strip().lower() == "y": args.ffmpeg = ff
                 elif not ff: print("沒有找到 ffmpeg，影片維持日文。")
+            if args.ffmpeg:                                  # a chosen ffmpeg must work before anything is written
+                if zhtw_movies: ff, _ = zhtw_movies.tools_from(args.ffmpeg); zhtw_movies.check_ffmpeg(ff)
+            guard(game, "install", pack=src, movies=bool(args.ffmpeg), log=log)
+            if src: install_jppack(game, src, log, progress); print()
+            install(game, payload, log, progress); print()
             if args.ffmpeg:
                 try: zhtw_movies.install_movies(game, args.ffmpeg, log, progress); print()
                 except Exception as e: print("影片繁體中文字幕已略過（保持日文）：", e)
@@ -496,14 +625,21 @@ def cli(args):
 def gui(args):
     import threading, tkinter as tk
     from tkinter import ttk, filedialog, messagebox
+    while payload_problems():                         # an incomplete package cannot go anywhere; retry after fixing it
+        r = tk.Tk(); r.withdraw()
+        again = messagebox.askretrycancel(APP, "安裝包不完整，無法繼續：\n\n" + short(payload_problems()) + "\n\n補齊後按「重試」。"); r.destroy()
+        if not again: return 1
     payload = load_payload()
-    root = tk.Tk(); root.title(APP + "　" + VERSION); root.geometry("760x520"); root.resizable(False, False)
+    root = tk.Tk(); root.title(APP + "　" + VERSION); root.geometry("760x620"); root.resizable(False, False)
     st = {"game": None, "action": tk.StringVar(value="install")}
     frames = {}; order = []
     holder = ttk.Frame(root, padding=14); holder.pack(fill="both", expand=True)
     bar = ttk.Frame(root, padding=(14, 0, 14, 12)); bar.pack(fill="x")
     btn_back = ttk.Button(bar, text="上一步"); btn_next = ttk.Button(bar, text="下一步"); btn_cancel = ttk.Button(bar, text="取消", command=root.destroy)
     btn_cancel.pack(side="right"); btn_next.pack(side="right", padx=6); btn_back.pack(side="right")
+    blockbar = ttk.Frame(root, padding=(14, 0, 14, 6))          # shown only while something required is missing
+    lbl_block = ttk.Label(blockbar, text="", foreground="#a00", justify="left", wraplength=620); lbl_block.pack(side="left", anchor="w")
+    btn_recheck = ttk.Button(blockbar, text="重新檢查"); btn_recheck.pack(side="right", anchor="s")
 
     def title(f, t): ttk.Label(f, text=t, font=("", 14, "bold")).pack(anchor="w", pady=(0, 10))
 
@@ -597,6 +733,36 @@ def gui(args):
             ff_entry.config(state="normal" if doing else "disabled"); ff_btn.config(state="normal" if doing else "disabled")
         elif p == "end": btn_next.config(state="normal", text="關閉")
         btn_cancel.config(state="disabled" if cur["busy"] else "normal")
+        probs = [] if cur["busy"] else blockers(p)
+        if probs:
+            btn_next.config(state="disabled"); lbl_block.config(text="缺少必需的檔案，無法進行下一步：\n" + short(probs, 4))
+            blockbar.pack(fill="x", before=bar)
+        else: blockbar.pack_forget()
+
+    def blockers(p):
+        """Cheap presence check for the current page (the full SHA-256 check runs right before writing)."""
+        if p == "disc": return payload_problems()
+        if p in ("menu", "folder"):
+            g = resolve_game(pathvar.get())
+            if not g: return ["這不是有效的遊戲資料夾（資料夾名稱必須是 mgspw，或其上層的 MGS_PW）"]
+            act = st["action"].get()
+            if act != "install": return preflight(g, act)
+            out = payload_problems()                      # originals may still come from the Japanese pack (next page)
+            if not os.path.isfile(os.path.join(g, GAME_EXE)): out.append("遊戲資料夾缺少 " + GAME_EXE)
+            return out
+        if p in ("jp", "video"):
+            g = st["game"]
+            if st.get("jst") == "installed": src = None
+            else:
+                src, pr = resolve_pack(jpvar.get().strip().strip(chr(34)))
+                if not src: return pr
+            doing = p == "video" and want_video.get() == "do"
+            out = preflight(g, "install", pack=src, movies=doing)
+            if doing:
+                try: zhtw_movies.tools_from(ffvar.get())
+                except Exception as e: out.append(str(e))
+            return out
+        return []
 
     def logf(s):
         def w(): logbox.config(state="normal"); logbox.insert("end", s + "\n"); logbox.see("end"); logbox.config(state="disabled")
@@ -648,7 +814,11 @@ def gui(args):
         g = resolve_game(pathvar.get())
         if not g: lbl_folder.config(text="這不是有效的遊戲資料夾（資料夾名稱必須是 mgspw，或其上層的 MGS_PW）。"); return
         lbl_folder.config(text=""); st["game"] = g
-        if st["action"].get() == "install": show_jp(g); return
+        act = st["action"].get()
+        if act == "install":
+            if payload_problems() or not os.path.isfile(os.path.join(g, GAME_EXE)): real_show("folder"); return
+            show_jp(g); return
+        if preflight(g, act): real_show("folder"); return
         cur["busy"] = True; show("run")
         threading.Thread(target=worker, daemon=True).start()
 
@@ -700,6 +870,8 @@ def gui(args):
         err = None
         try:
             act = st["action"].get()
+            guard(st["game"], act, pack=st.get("pack") if act == "install" else None,
+                  movies=act == "install" and bool(st.get("ffmpeg")), log=logf)
             if act == "to-jp": switch_mode(st["game"], "jp", logf)
             elif act == "to-zh": switch_mode(st["game"], "zh", logf)
             elif act == "remove": remove(st["game"], logf)
@@ -724,7 +896,8 @@ def gui(args):
             endtxt.config(state="disabled"); show("end")
         root.after(0, fin)
 
-    btn_next.config(command=go_next); btn_back.config(command=go_back)
+    btn_next.config(command=go_next); btn_back.config(command=go_back); btn_recheck.config(command=lambda: refresh())
+    for v in (pathvar, jpvar, ffvar, st["action"]): v.trace_add("write", lambda *a: refresh())
     show("disc")
     if args.selftest:
         for p in ("disc", "folder_or_menu", "menu", "folder", "jp", "video", "run", "end"): show(p); root.update()
